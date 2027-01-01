@@ -7,7 +7,7 @@ pkgs=$(LC_ALL=C apt-get -s dist-upgrade | awk '/^[0-9]+ upgraded/{print $1}')
 new=""
 if [ -L /opt/pihole-stack/unbound/current ]; then   # self-built Unbound: apt doesn't know about new releases
   cur=$(/opt/pihole-stack/unbound/current/sbin/unbound -V | awk 'NR==1{print $2}')
-  latest=$(curl -fsS -m 20 https://api.github.com/repos/NLnetLabs/unbound/releases/latest | jq -r .tag_name | sed -n 's/^release-\([0-9.]*\)$/\1/p')
+  latest=$(curl -fsSLI -m 20 -o /dev/null -w '%{url_effective}' https://github.com/NLnetLabs/unbound/releases/latest | sed -n 's|.*/release-\([0-9.]*\)$|\1|p')
   [ -n "$latest" ] && dpkg --compare-versions "$latest" gt "$cur" && new=$latest
 fi
 printf 'packages=%s\nunbound=%s\n' "${pkgs:-0}" "$new" > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"

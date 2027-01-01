@@ -39,8 +39,9 @@ for a in "$@"; do
 done
 
 if [ -z "$want" ]; then
-  want=$(curl -fsS -m 20 https://api.github.com/repos/NLnetLabs/unbound/releases/latest | jq -r .tag_name) || fail "GitHub not reachable."
-  want=${want#release-}
+  # The release page redirects to the newest version. GitHub's API would refuse after 60 requests per hour and address.
+  want=$(curl -fsSLI -m 20 -o /dev/null -w '%{url_effective}' https://github.com/NLnetLabs/unbound/releases/latest) || fail "GitHub not reachable."
+  want=${want##*/release-}
 fi
 [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Unexpected version: $want"
 old=""; [ -L "$BASE/current" ] && old=$(basename "$(readlink "$BASE/current")")
