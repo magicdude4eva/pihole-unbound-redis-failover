@@ -56,7 +56,7 @@ jobs:
           dig @192.168.1.201 example.com +short | grep -E '^[0-9.]+$'
           dig @192.168.1.201 sigfail.verteiltesysteme.net | grep 'status: SERVFAIL'
           docker exec pihole-failover valkey-cli -s /run/valkey/valkey.sock dbsize | grep -v '^0$'
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://192.168.1.201/api/dns/upstreams)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://192.168.1.201/api/stats/upstreams)" = 401
 
   curl-install:
     if: ${{ !github.event.repository.private }}

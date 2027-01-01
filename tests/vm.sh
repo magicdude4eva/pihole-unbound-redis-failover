@@ -27,8 +27,10 @@ if [ "$PART" = build ]; then
   t "back to the package"; vm 'pihole-stack build-unbound --remove && readlink -f /proc/$(pidof unbound)/exe | grep -x /usr/sbin/unbound'
   echo; echo "VM test passed."; exit 0
 fi
-t "AppArmor is active for Unbound"; vm 'aa-enabled; grep unbound /proc/$(pidof unbound)/attr/current; ! journalctl -b -k --no-pager | grep -i "apparmor=\"DENIED\".*unbound"'
-t "web interface needs a password"; vm 'test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/api/dns/upstreams)" = 401'
+t "AppArmor is active for Unbound"; vm 'aa-enabled; grep unbound /proc/$(pidof unbound)/attr/current; ! journalctl -b -k --no-pager | grep -i "apparmor=\"DENIED\".*unbound" | grep -v net_admin'
+# net_admin: Unbound first tries to force its buffer size, then asks normally. Did it get the 4 MB?
+vm '! grep -iE "(rcvbuf|sndbuf).*not granted" /var/log/unbound/unbound.log'
+t "web interface needs a password"; vm 'test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/api/stats/upstreams)" = 401'
 t "reboot"; vm 'systemctl reboot' || true; sleep 15; up; sleep 20
 vm 'pihole-stack check'; vm 'findmnt /var/log | grep log2ram'
 t "banner"; vm '/etc/update-motd.d/15-pihole-stack'
