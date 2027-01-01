@@ -1,0 +1,10 @@
+[Unit]
+Description=pihole-stack: monthly root hints refresh (last Sunday, 03:55)
+
+[Timer]
+OnCalendar=Sun *-*~07/1 03:55
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

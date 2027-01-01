@@ -1,0 +1,90 @@
+# Failover Pi-hole on a Docker host (NAS, mini PC). Guide: ../docs/failover.md
+name: pihole-failover
+
+services:
+  pihole:
+    build:
+      context: .
+      args:
+        PIHOLE_TAG: ${PIHOLE_TAG}
+        UNBOUND_VERSION: ${UNBOUND_VERSION}
+    image: local/pihole-unbound:${PIHOLE_TAG}-u${UNBOUND_VERSION}
+    container_name: pihole-failover
+    hostname: pihole-failover
+    init: true
+    cap_add: [SYS_NICE]
+    restart: unless-stopped
+    mem_limit: 1536m
+    shm_size: 256m                       # Docker's default of 64 MB can crash Pi-hole during a query flood
+    dns: [127.0.0.1]                     # its own lookups must not depend on the primary
+    networks:
+      lan:
+        ipv4_address: ${FAILOVER_IP}
+    environment:
+      TZ: ${TZ}
+      # Values set here can't be overwritten by the sync. They must differ from the primary or stay fixed.
+      FTLCONF_dns_listeningMode: ALL
+      FTLCONF_dns_upstreams: "127.0.0.1#5335"
+      FTLCONF_dns_dnssec: "false"
+      FTLCONF_misc_etc_dnsmasq_d: "true"
+      FTLCONF_dns_rateLimit_count: "1000"
+      FTLCONF_dns_rateLimit_interval: "60"
+      FTLCONF_ntp_ipv4_active: "false"
+      FTLCONF_ntp_ipv6_active: "false"
+      FTLCONF_ntp_sync_active: "false"
+      WEBPASSWORD_FILE: admin_password
+    secrets: [admin_password]
+    volumes:
+      - ./data/etc-pihole:/etc/pihole
+      - ./data/var-lib-unbound:/var/lib/unbound
+      - ./dnsmasq.d:/etc/dnsmasq.d:ro
+      - ./unbound.conf:/etc/unbound/unbound.conf:ro
+      - ./valkey.conf:/etc/valkey/valkey.conf:ro
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Copies lists, groups, clients and DNS settings from the primary every hour.
+  nebula-sync:
+    image: ghcr.io/lovelaze/nebula-sync:${NEBULA_TAG}
+    profiles: [sync]
+    container_name: pihole-failover-sync
+    network_mode: service:pihole         # reaches the failover on 127.0.0.1 and the primary through the LAN address
+    depends_on:
+      pihole: { condition: service_healthy }
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      CRON: "17 * * * *"
+      FULL_SYNC: "false"
+      RUN_GRAVITY: "true"
+      CLIENT_TIMEOUT_SECONDS: "120"
+      PRIMARY_FILE: /run/secrets/sync_primary
+      REPLICAS_FILE: /run/secrets/sync_replicas
+      SYNC_CONFIG_DNS: "true"
+      SYNC_CONFIG_DNS_EXCLUDE: upstreams,listeningMode,interface,dnssec,rateLimit.count,rateLimit.interval
+      SYNC_CONFIG_RESOLVER: "true"
+      SYNC_GRAVITY_GROUP: "true"
+      SYNC_GRAVITY_AD_LIST: "true"
+      SYNC_GRAVITY_AD_LIST_BY_GROUP: "true"
+      SYNC_GRAVITY_DOMAIN_LIST: "true"
+      SYNC_GRAVITY_DOMAIN_LIST_BY_GROUP: "true"
+      SYNC_GRAVITY_CLIENT: "true"
+      SYNC_GRAVITY_CLIENT_BY_GROUP: "true"
+    secrets: [sync_primary, sync_replicas]
+
+networks:
+  # An own address in your LAN. Only one macvlan per interface is possible: to use an existing one,
+  # replace this block with "lan: { external: true, name: YOUR_NETWORK }".
+  lan:
+    driver: macvlan
+    driver_opts: { parent: "${LAN_INTERFACE}" }
+    ipam:
+      config:
+        - subnet: ${LAN_SUBNET}
+          gateway: ${LAN_GATEWAY}
+
+secrets:
+  admin_password: { file: ./secrets/admin_password }
+  sync_primary:   { file: ./secrets/sync_primary }
+  sync_replicas:  { file: ./secrets/sync_replicas }

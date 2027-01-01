@@ -1,0 +1,4 @@
+# pihole-stack: Unbound may use the Valkey socket and its own log folder
+/run/valkey/valkey.sock rw,
+/var/log/unbound/ r,
+/var/log/unbound/** rw,

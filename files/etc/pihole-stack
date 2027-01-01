@@ -1,0 +1,20 @@
+#!/bin/bash
+# pihole-stack: one command for the scripts in /opt/pihole-stack
+L=/opt/pihole-stack/lib
+cmd=${1:-help}; [ $# -gt 0 ] && shift
+case "$cmd" in
+  check)         exec "$L/check.sh" "$@" ;;
+  update)        exec "$L/update.sh" "$@" ;;
+  roothints)     exec "$L/update-roothints.sh" "$@" ;;
+  build-unbound) exec "$L/build-unbound.sh" "$@" ;;
+  uninstall)     exec /opt/pihole-stack/install.sh --uninstall "$@" ;;
+  *) cat <<'HELP'
+Usage: sudo pihole-stack COMMAND
+  check            test Valkey, Unbound, DNSSEC, blocking and your own list of names
+  update           update the OS, Pi-hole and a self-built Unbound (--os: only the OS)
+  roothints        refresh the root hints and the trust anchor now
+  build-unbound    build the latest signed Unbound release (--remove: back to Debian's package)
+  uninstall        put the previous configuration back
+HELP
+  [ "$cmd" = help ] || exit 2 ;;
+esac

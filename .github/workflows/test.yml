@@ -1,0 +1,68 @@
+name: Test
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"     # weekly: Pi-hole, Debian and Unbound change without a commit here
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -S warning install.sh lib/*.sh files/motd/* files/etc/pihole-stack failover/*.sh extras/*.sh tests/*.sh
+      - run: cp failover/env.example failover/.env && docker compose -f failover/compose.yaml --profile sync config -q
+
+  debian-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils >/dev/null
+          sudo chmod 666 /dev/kvm
+      - run: tests/vm.sh
+
+  arm64-container:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf 'FROM debian:trixie\nRUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv curl iproute2 procps >/dev/null\nCMD ["/sbin/init"]\n' | docker build -q -t systemd -
+          docker run -d --name pi --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run -v "$PWD:/repo:ro" systemd
+          sleep 5
+          docker exec pi /repo/install.sh --yes --build-unbound --no-log2ram --no-ntp
+          docker exec pi sh -c 'pihole-stack check && uname -m && /etc/update-motd.d/15-pihole-stack'
+
+  failover-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: failover
+        run: |
+          cp env.example .env; mkdir -p secrets; echo test > secrets/admin_password; touch secrets/sync_primary secrets/sync_replicas
+          # A bridge instead of macvlan: a runner has no LAN
+          printf 'networks: { lan: !override { driver: bridge, ipam: { config: [ { subnet: 192.168.1.0/24 } ] } } }\n' > ci.yaml
+          docker compose -f compose.yaml -f ci.yaml up -d --build
+          for _ in $(seq 1 60); do s=$(docker inspect -f '{{.State.Health.Status}}' pihole-failover); [ "$s" = healthy ] && break; sleep 5; done
+          docker logs pihole-failover 2>&1 | tail -40
+          [ "$s" = healthy ]
+          dig @192.168.1.201 example.com +short | grep .
+          dig @192.168.1.201 sigfail.verteiltesysteme.net | grep 'status: SERVFAIL'
+          docker exec pihole-failover valkey-cli -s /run/valkey/valkey.sock dbsize | grep -v '^0$'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://192.168.1.201/api/dns/upstreams)" = 401
+
+  curl-install:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          docker run -d --name d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run \
+            "$(printf 'FROM debian:trixie\nRUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv curl iproute2 procps >/dev/null\nCMD ["/sbin/init"]\n' | docker build -q -)"
+          sleep 5
+          docker exec d sh -c 'curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh | REF=${{ github.sha }} bash -s -- --yes --no-log2ram --no-ntp'

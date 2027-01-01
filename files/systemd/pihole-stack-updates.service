@@ -1,0 +1,10 @@
+[Unit]
+Description=pihole-stack: count available updates for the login banner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/pihole-stack/lib/count-updates.sh
+Nice=10
+IOSchedulingClass=idle

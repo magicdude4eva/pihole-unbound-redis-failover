@@ -1,0 +1,34 @@
+#!/bin/bash
+# Installs on a real Debian 13 VM (QEMU/KVM), reboots, checks, runs the installer again and uninstalls.
+# Used by GitHub Actions. Needs: qemu-system-x86, qemu-utils, cloud-image-utils, /dev/kvm
+set -euo pipefail
+cd "$(dirname "$0")/.."; W=$(mktemp -d)
+IMG=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
+curl -fsSL -o "$W/base.qcow2" "$IMG"
+qemu-img create -q -f qcow2 -F qcow2 -b "$W/base.qcow2" "$W/disk.qcow2" 12G
+ssh-keygen -q -t ed25519 -N '' -f "$W/key"
+printf '#cloud-config\ndisable_root: false\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' "$(cat "$W/key.pub")" > "$W/user"
+cloud-localds "$W/seed.iso" "$W/user"
+qemu-system-x86_64 -enable-kvm -cpu host -m 2048 -smp 2 -nographic -drive file="$W/disk.qcow2",if=virtio -drive file="$W/seed.iso",if=virtio,format=raw \
+  -nic user,model=virtio,hostfwd=tcp:127.0.0.1:2222-:22 > "$W/console.log" 2>&1 &
+trap 'kill %1 2>/dev/null || true' EXIT
+vm() { ssh -q -i "$W/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@127.0.0.1 "$@"; }
+up() { for _ in $(seq 1 60); do vm true 2>/dev/null && return; sleep 3; done; tail -50 "$W/console.log"; exit 1; }
+t() { echo; echo "===== $*"; }
+
+up; vm 'cloud-init status --wait >/dev/null || true; apt-get update -qq; apt-get install -y -qq curl >/dev/null'
+git archive HEAD | vm 'mkdir -p /root/repo && tar -x -C /root/repo'
+t "dry run changes nothing"; vm 'cd /root/repo && ./install.sh --yes --dry-run && test ! -e /etc/pihole-stack && test ! -e /var/lib/pihole-stack'
+t "install"; vm 'cd /root/repo && ROUTER_DNS=10.0.2.3 LAN_CIDR=10.0.2.0/24 LOCAL_DOMAIN=home.arpa REBIND_ALLOW=plex.direct ./install.sh --yes'
+t "AppArmor is active for Unbound"; vm 'aa-enabled; grep unbound /proc/$(pidof unbound)/attr/current; ! journalctl -b -k --no-pager | grep -i "apparmor=\"DENIED\".*unbound"'
+t "web interface needs a password"; vm 'test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/api/dns/upstreams)" = 401'
+t "reboot"; vm 'systemctl reboot' || true; sleep 15; up; sleep 20
+vm 'pihole-stack check'; vm 'findmnt /var/log | grep log2ram'
+t "banner"; vm '/etc/update-motd.d/15-pihole-stack'
+t "timers"; vm 'systemctl list-timers --no-pager | grep pihole-stack; systemctl start pihole-stack-roothints.service; systemctl --failed --no-pager; logrotate -f /etc/logrotate.d/pihole-stack-unbound; sleep 1; test -s /var/log/unbound/unbound.log.1; unbound-control status | head -2'
+t "a failing check is noticed"; vm 'echo "A cloudflare.com NOERROR 1.2.3.4" >> /etc/pihole-stack/dns-tests.conf; if pihole-stack check >/tmp/o; then echo "not noticed"; exit 1; fi; grep "✗" /tmp/o; sed -i "$ d" /etc/pihole-stack/dns-tests.conf'
+t "second run, local change is kept"; vm 'echo "# mine" >> /etc/valkey/valkey.conf; cd /root/repo && ./install.sh --yes && ls /etc/valkey/*.before-* && grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf'
+t "build Unbound"; vm 'pihole-stack build-unbound --yes && pihole-stack check && unbound -V | head -1 && readlink -f /proc/$(pidof unbound)/exe'
+t "back to the package"; vm 'pihole-stack build-unbound --remove && readlink -f /proc/$(pidof unbound)/exe | grep -x /usr/sbin/unbound'
+t "uninstall"; vm '/opt/pihole-stack/install.sh --uninstall --yes; dig @127.0.0.1 example.com +short | grep .; test ! -e /etc/unbound/unbound.conf.d/pihole-stack.conf; test -e /etc/unbound/unbound.conf.d/remote-control.conf; systemctl --failed --no-pager'
+echo; echo "VM test passed."

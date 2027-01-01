@@ -1,0 +1,8 @@
+[Unit]
+Description=pihole-stack: refresh Unbound's root hints and trust anchor
+After=network-online.target unbound.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/pihole-stack/lib/update-roothints.sh

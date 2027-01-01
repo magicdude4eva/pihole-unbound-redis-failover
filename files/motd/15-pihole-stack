@@ -1,0 +1,31 @@
+#!/bin/bash
+# pihole-stack login banner. Layout inspired by https://github.com/ar51an/raspberrypi-motd (MIT).
+# Uses only local data, so a login never waits for the network.
+c()   { printf '\033[38;5;%sm%s\033[0m' "$1" "$2"; }
+row() { printf ' %s %s %s\n' "$(c 143 "$(printf '%-8s' "$1")")" "$(c 241 ›)" "$(c 74 "$2")$([ -n "${3:-}" ] && c 245 "  $3")"; }
+
+model=$(tr -d '\0' 2>/dev/null < /sys/firmware/devicetree/base/model || cat /sys/class/dmi/id/product_name 2>/dev/null)
+. /etc/os-release
+printf '\n \033[38;5;16;48;5;249m %s \033[0m %s\n\n' "$(hostname)" "$(c 103 "${model:-$(uname -m)} · $PRETTY_NAME · $(uname -r)")"
+
+read -r up _ < /proc/uptime; up=${up%.*}
+read -r load _ < /proc/loadavg
+temp=""; [ -r /sys/class/thermal/thermal_zone0/temp ] && temp=$(awk '{printf "%.1f °C", $1/1000}' /sys/class/thermal/thermal_zone0/temp 2>/dev/null)
+row Uptime "$((up / 86400)) d $((up % 86400 / 3600)) h $((up % 3600 / 60)) min" "load $load${temp:+ · $temp}"
+row Memory "$(awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "%d of %d MB used", (t-a)/1024, t/1024}' /proc/meminfo)"
+logs=""; findmnt -n /var/log 2>/dev/null | grep -q log2ram && logs="logs in RAM $(df -h --output=pcent /var/log | tail -1 | tr -d ' ')"
+row Disk "$(df -h --output=used,size,pcent / | awk 'NR==2{print $1" of "$2" used ("$3")"}')" "$logs"
+row Address "$(hostname -I | awk '{print $1}')"
+
+state() { if systemctl is-active -q "$1"; then c 71 "$2"; else c 196 "$2 DOWN"; fi; }
+printf ' %s %s %s\n' "$(c 143 'DNS     ')" "$(c 241 ›)" "$(state pihole-FTL Pi-hole) → $(state unbound Unbound) → $(state valkey-server Valkey)"
+if info=$(timeout 2 valkey-cli -s /run/valkey/valkey.sock info 2>/dev/null | tr -d '\r') && [ -n "$info" ]; then
+  row Cache "$(awk -F'[:=,]' '/^db0:/{k=$3} /^used_memory_human:/{m=$2} END{printf "%d records, %s", k, m}' <<<"$info")" \
+    "$(awk -F: '/^keyspace_hits:/{h=$2} /^keyspace_misses:/{m=$2} END{if (h+m) printf "found %.0f %% of %d lookups", 100*h/(h+m), h+m}' <<<"$info")"
+fi
+if [ -r /var/lib/pihole-stack/updates ]; then
+  n=$(sed -n 's/^packages=\([0-9]*\)$/\1/p' /var/lib/pihole-stack/updates); u=$(sed -n 's/^unbound=\([0-9.]*\)$/\1/p' /var/lib/pihole-stack/updates)
+  if [ "${n:-0}" -gt 0 ] || [ -n "$u" ]; then row Updates "${n:-0} package(s)${u:+, Unbound $u}" "sudo pihole-stack update"; else row Updates none; fi
+fi
+[ -f /run/reboot-required ] && printf '\n %s\n' "$(c 214 'Reboot required')"
+echo
