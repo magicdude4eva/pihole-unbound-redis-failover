@@ -44,6 +44,15 @@ t "own checks and update steps"; vm 'cd /etc/pihole-stack; printf "#!/bin/sh\nec
   if pihole-stack update --os > /tmp/o 2>&1; then echo "update ignored the failed check"; exit 1; fi; test ! -e /root/hook-ran; grep "did not run" /tmp/o
   printf "#!/bin/sh\nexit 0\n" > check.d/10-own; pihole-stack update --os > /tmp/o 2>&1 || { tail -30 /tmp/o; exit 1; }; grep -x os /root/hook-ran
   chmod 777 post-update.d/10-own; rm /root/hook-ran; pihole-stack update --os > /tmp/o 2>&1; test ! -e /root/hook-ran; grep "skipped: it and its folder" /tmp/o; chmod 755 post-update.d/10-own'
+t "a new major version of Pi-hole needs a yes"   # a fake curl says 99.0 is out, a fake pihole notes each update
+vm 'mkdir -p /root/fake; : > /root/fake/ran
+  printf "#!/bin/bash\ncase \"\$*\" in *github.com/pi-hole/*) echo -n https://github.com/pi-hole/x/releases/tag/v99.0 ;; *) exec /usr/bin/curl \"\$@\" ;; esac\n" > /root/fake/curl
+  printf "#!/bin/sh\necho \"\$*\" >> /root/fake/ran\n" > /root/fake/pihole; chmod 755 /root/fake/curl /root/fake/pihole
+  export PATH=/root/fake:$PATH; ran() { wc -l < /root/fake/ran; }
+  pihole-stack update < /dev/null > /tmp/o 2>&1 || { tail -30 /tmp/o; exit 1; }; grep "new major version" /tmp/o; grep "Pi-hole was not updated" /tmp/o; test "$(ran)" = 0
+  echo no | script -qec "pihole-stack update" /dev/null > /tmp/o; grep "Pi-hole was not updated" /tmp/o; test "$(ran)" = 0
+  echo yes | script -qec "pihole-stack update" /dev/null > /tmp/o; test "$(ran)" = 1
+  pihole-stack update --major < /dev/null > /tmp/o 2>&1; test "$(ran)" = 2; grep -x -- -up /root/fake/ran'
 t "second run, local change is kept"; vm 'echo "# mine" >> /etc/valkey/valkey.conf; cd /root/repo && ./install.sh --yes && ls /etc/valkey/*.before-* && grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf && test -x /etc/pihole-stack/post-update.d/10-own'
 t "only changed services restart"
 vm 'pids() { systemctl show -p MainPID --value valkey-server unbound pihole-FTL | xargs; }
