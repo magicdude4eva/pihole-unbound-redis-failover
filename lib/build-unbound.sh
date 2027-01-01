@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the latest Unbound release next to Debian's package and switches the service to it.
 #   build-unbound.sh [--yes] [VERSION]     build, check, switch; back to the previous one if a check fails
+#   build-unbound.sh --force               build the latest release even if Debian's package is just as new
 #   build-unbound.sh --remove              use Debian's package again
 # Debian's package stays installed: it brings the user, the service and a fallback, and apt never overwrites this build.
 set -euo pipefail
@@ -28,16 +29,18 @@ healthy() {
   dig @127.0.0.1 -p 5335 sigfail.verteiltesysteme.net +time=5 | grep -c 'status: SERVFAIL' >/dev/null || { echo "DNSSEC check failed"; return 1; }
 }
 
-yes=0 want=""
+yes=0 force=0 want=""
 for a in "$@"; do
   case "$a" in
     --yes) yes=1 ;;
+    --force) force=1 ;;
     --remove) [ -L "$BASE/current" ] || fail "No self-built Unbound in use."; use_package; healthy || fail "Check: systemctl status unbound"; echo "✓ Debian's Unbound is in use again."; exit 0 ;;
     [0-9]*.[0-9]*.[0-9]*) want=$a ;;
     *) fail "Unknown argument: $a" ;;
   esac
 done
 
+named=$want
 if [ -z "$want" ]; then
   # The release page redirects to the newest version. GitHub's API would refuse after 60 requests per hour and address.
   want=$(curl -fsSLI -m 20 -o /dev/null -w '%{url_effective}' https://github.com/NLnetLabs/unbound/releases/latest) || fail "GitHub not reachable."
@@ -46,6 +49,15 @@ fi
 [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Unexpected version: $want"
 old=""; [ -L "$BASE/current" ] && old=$(basename "$(readlink "$BASE/current")")
 [ "$old" = "$want" ] && { echo "✓ Unbound $want is already in use."; exit 0; }
+# A version given by name is always built.
+if [ -z "$old" ] && [ -z "$named" ] && [ "$force" -eq 0 ]; then
+  deb=$(dpkg-query -W -f '${Version}' unbound 2>/dev/null) || deb=""
+  up=${deb#*:}; up=${up%-*}; up=${up%%[+~]*}      # 1:1.26.3+dfsg-0+deb13u1 -> 1.26.3
+  if [ -n "$up" ] && dpkg --compare-versions "$up" ge "$want"; then
+    echo "✓ Debian's package ($deb) is already as new as the latest release ($want). Nothing to build."
+    echo "  To build it anyway: pihole-stack build-unbound --force"; exit 0
+  fi
+fi
 
 echo "Building Unbound $want (now: ${old:-Debian package})"
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends build-essential pkg-config bison flex gnupg gpgv \

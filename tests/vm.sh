@@ -23,7 +23,9 @@ git archive HEAD | vm 'mkdir -p /root/repo && tar -x -C /root/repo'
 t "dry run changes nothing"; vm 'cd /root/repo && ./install.sh --yes --dry-run && test ! -e /etc/pihole-stack && test ! -e /var/lib/pihole-stack'
 t "install"; vm 'cd /root/repo && ROUTER_DNS=10.0.2.3 LAN_CIDR=10.0.2.0/24 LOCAL_DOMAIN=home.arpa REBIND_ALLOW=plex.direct ./install.sh --yes'
 if [ "$PART" = build ]; then
-  t "build Unbound"; vm 'pihole-stack build-unbound --yes && pihole-stack check && unbound -V | head -1 && readlink -f /proc/$(pidof unbound)/exe'
+  # Debian may be behind when this runs, then a build is right
+  t "no build if Debian is current"; vm 'pihole-stack build-unbound --yes | tee /tmp/o; if readlink -f /proc/$(pidof unbound)/exe | grep -qx /usr/sbin/unbound; then grep "Nothing to build" /tmp/o; else pihole-stack build-unbound --remove; fi'
+  t "build Unbound"; vm 'pihole-stack build-unbound --yes --force && pihole-stack check && unbound -V | head -1 && readlink -f /proc/$(pidof unbound)/exe'
   t "back to the package"; vm 'pihole-stack build-unbound --remove && readlink -f /proc/$(pidof unbound)/exe | grep -x /usr/sbin/unbound'
   echo; echo "VM test passed."; exit 0
 fi

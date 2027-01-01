@@ -271,7 +271,7 @@ step_unbound() {
   systemctl restart unbound || die "Unbound did not start: journalctl -u unbound"
   wait_dns 5335 || die "Unbound does not resolve. Is outgoing port 53 (UDP and TCP) blocked? See /var/log/unbound/unbound.log"
   ok "resolving on 127.0.0.1:5335"
-  if [ "$UNBOUND_SOURCE" = build ]; then "$STACK_DIR/lib/build-unbound.sh" --yes || die "Unbound build failed. The packaged version keeps running."
+  if [ "$UNBOUND_SOURCE" = build ]; then "$STACK_DIR/lib/build-unbound.sh" --yes --force || die "Unbound build failed. The packaged version keeps running."
   elif [ -L /opt/pihole-stack/unbound/current ]; then "$STACK_DIR/lib/build-unbound.sh" --remove; fi
   put files/systemd/pihole-stack-roothints.service /etc/systemd/system/pihole-stack-roothints.service
   put files/systemd/pihole-stack-roothints.timer /etc/systemd/system/pihole-stack-roothints.timer

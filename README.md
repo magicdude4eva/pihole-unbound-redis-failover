@@ -79,7 +79,7 @@ To add your own checks and update steps, see [Your own scripts](docs/extras.md#y
 
 | Command | |
 |---|---|
-| `pihole-stack build-unbound` | Build the latest Unbound release from source |
+| `pihole-stack build-unbound` | Build the latest Unbound release from source, if it is newer than Debian's package |
 | `pihole-stack roothints` | Refresh root hints and trust anchor now |
 | `pihole-stack uninstall` | Put the previous configuration back |
 
