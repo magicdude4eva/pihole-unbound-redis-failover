@@ -15,7 +15,7 @@ If your router knows them, set `ROUTER_DNS`, `LAN_CIDR` and `LOCAL_DOMAIN`. Pi-h
 Pi-hole asks the router for `printer.home.arpa`. The router doesn't know it and asks its own DNS server, which is Pi-hole. On my network this reached about 6,000 packets per second and filled `/var/log`.
 
 - Fix it on the router: it must answer its local domain itself and never forward it. In dnsmasq: `local=/home.arpa/` and `local=/168.192.in-addr.arpa/`.
-- The installer adds a guard for service-discovery lookups (`91-pihole-stack-loopguard.conf`), the usual trigger. It is a second safety net, not the fix.
+- The installer adds a guard for service-discovery lookups (`91-pihole-stack-loopguard.conf`), the usual trigger. It covers the reverse names of every /24 network in `LAN_CIDR`; for a /8 only those in the same /16 as the router. It is a second safety net, not the fix.
 - How to notice: a flood of queries from the router's address in `/var/log/pihole/pihole.log`.
 
 ## Split DNS: your own domain inside and outside

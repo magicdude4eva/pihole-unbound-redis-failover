@@ -43,5 +43,8 @@ t "own checks and update steps"; vm 'cd /etc/pihole-stack; printf "#!/bin/sh\nec
   printf "#!/bin/sh\nexit 0\n" > check.d/10-own; pihole-stack update --os > /tmp/o 2>&1 || { tail -30 /tmp/o; exit 1; }; grep -x os /root/hook-ran
   chmod 777 post-update.d/10-own; rm /root/hook-ran; pihole-stack update --os > /tmp/o 2>&1; test ! -e /root/hook-ran; grep "skipped: it and its folder" /tmp/o; chmod 755 post-update.d/10-own'
 t "second run, local change is kept"; vm 'echo "# mine" >> /etc/valkey/valkey.conf; cd /root/repo && ./install.sh --yes && ls /etc/valkey/*.before-* && grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf && test -x /etc/pihole-stack/post-update.d/10-own'
+t "loop guard covers the /24 networks of a /16"; vm 'cd /root/repo && LAN_CIDR=10.0.0.0/16 ./install.sh --yes >/dev/null && grep -c "^local=" /etc/dnsmasq.d/91-pihole-stack-loopguard.conf | grep -x 257
+  for n in 0.0 0.7 0.255; do dig @127.0.0.1 lb._dns-sd._udp.$n.0.10.in-addr.arpa PTR +time=3 | grep "status: NXDOMAIN"; done; sleep 1
+  if grep "forwarded lb._dns-sd._udp" /var/log/pihole/pihole.log; then echo "sent to the router"; exit 1; fi'
 t "uninstall"; vm '/opt/pihole-stack/install.sh --uninstall --yes; pihole-FTL --config dns.revServers; pihole-FTL --config dns.upstreams; ! pihole-FTL --config dns.revServers | grep true || exit 1; dig @127.0.0.1 example.com +short | grep -E "^[0-9.]+\$"; test ! -e /etc/unbound/unbound.conf.d/pihole-stack.conf; test -e /etc/unbound/unbound.conf.d/remote-control.conf; test -z "$(systemctl --failed --plain --no-legend)"'
 echo; echo "VM test passed."
