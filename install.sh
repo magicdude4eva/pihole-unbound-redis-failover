@@ -86,7 +86,7 @@ displace() {        # move a conflicting file away, restored by --uninstall
 # ---------- Pi-hole settings, with a way back ----------
 to_json() { # "[ a, b ]" as printed by pihole-FTL --config -> ["a","b"]
   case "$1" in
-    "["*) printf '%s' "$1" | sed -e 's/^\[ *//' -e 's/ *\]$//' | jq -Rc 'if . == "" then [] else split(", ") end' ;;
+    "["*) jq -nc --arg s "$1" '$s | sub("^\\[ *"; "") | sub(" *\\]$"; "") | if . == "" then [] else split(", ") end' ;;
     *)    printf '%s' "$1" ;;
   esac
 }
@@ -357,7 +357,7 @@ step_log2ram() {
   keep_original /etc/log2ram.conf
   sed -i -e "s/^SIZE=.*/SIZE=$LOG2RAM_SIZE/" -e 's/^MAIL=.*/MAIL=false/' /etc/log2ram.conf
   put files/etc/journald.conf /etc/systemd/journald.conf.d/pihole-stack.conf
-  ok "active after the next reboot ($LOG2RAM_SIZE)"; REBOOT=1
+  if findmnt -n /var/log | grep -q log2ram; then ok "active"; else ok "active after the next reboot ($LOG2RAM_SIZE)"; REBOOT=1; fi
 }
 
 uninstall() {
@@ -370,7 +370,7 @@ uninstall() {
     while IFS=$'\t' read -r k v; do
       # Without Unbound an empty or local upstream would leave the network without DNS.
       if [ "$k" = dns.upstreams ] && { [ "$v" = '[]' ] || [[ "$v" == *127.0.0.1#5335* ]]; }; then v='["9.9.9.9","149.112.112.112"]'; fi
-      pihole-FTL --config "$k" "$v" >/dev/null && ok "Pi-hole $k → $v"
+      pihole-FTL --config "$k" "$v" >/dev/null && ok "Pi-hole $k → ${v:-empty}" || warn "Pi-hole $k could not be reset, please check it"
     done < "$STATE/pihole-settings"
   fi
   if command -v pihole-FTL >/dev/null && [[ "$(ftl_get dns.upstreams)" == *"127.0.0.1#5335"* ]]; then
