@@ -2,7 +2,7 @@
 # pihole-stack self-update [--check|--yes]: newer release of pihole-stack itself? Downloads it and runs its installer.
 #   --check   only say whether there is one
 #   --yes     install it without asking
-#   --offer   used by "update" and "build-unbound": ask only if there is a newer one.
+#   --offer   used by the pihole-stack command: ask only if there is a newer one.
 #             Exit code 0: updated, 3: nothing to do or declined, anything else: the update failed
 set -uo pipefail
 REPO=magicdude4eva/pihole-unbound-redis-failover
@@ -13,8 +13,9 @@ case "$mode" in ask|check|yes|offer) ;; *) echo "Usage: pihole-stack self-update
 [ "$mode" = check ] || [ "$(id -u)" -eq 0 ] || fail "Run as root."
 
 have=$(cat "$DIR/VERSION" 2>/dev/null) || have=0      # installed before there were versions
+# Short timeouts: "pihole-stack check" must not hang here when DNS is what is broken.
 # The release page redirects to the newest version. GitHub's API would refuse after 60 requests per hour and address.
-latest=$(curl -fsSLI -m 8 -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null | sed -nE 's|.*/tag/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p')
+latest=$(curl -fsSLI --connect-timeout 3 -m 8 -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null | sed -nE 's|.*/tag/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p')
 if [ -z "$latest" ]; then
   [ "$mode" = offer ] && { echo "! Could not check for a newer pihole-stack."; exit 3; }
   fail "Could not read the latest release from GitHub."
@@ -29,8 +30,9 @@ echo "  Installed: ${have/#%0/unknown}"
 echo "  Latest:    $latest   https://github.com/$REPO/releases/tag/v$latest"
 [ "$mode" = check ] && { echo "  Install it: sudo pihole-stack self-update"; exit 0; }
 if [ "$mode" != yes ]; then
-  echo "  The update runs the installer with your saved settings. DNS stops for a few seconds."
-  a=""; read -r -p "Install v$latest now? (yes/no) " a < /dev/tty || a=no
+  echo "  The update runs the installer with your saved settings. It restarts only what changed;"
+  echo "  if that includes Pi-hole or Unbound, DNS stops for a few seconds."
+  a=""; read -r -t 30 -p "Install v$latest now? (yes/no) " a < /dev/tty || { a=no; echo; }   # no answer in 30 s: no
   [[ "$a" == [Yy]* ]] || { echo "Not updated."; [ "$mode" = offer ] && exit 3; exit 0; }
 fi
 

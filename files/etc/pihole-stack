@@ -2,8 +2,9 @@
 # pihole-stack: one command for the scripts in /opt/pihole-stack
 L=/opt/pihole-stack/lib
 cmd=${1:-help}; [ $# -gt 0 ] && shift
-# Before the two commands that update something: offer a newer pihole-stack first, if someone is there to answer.
-case "$cmd $* " in *" --yes "*|*" --remove "*) ;; "update "*|"build-unbound "*)
+echo "pihole-stack $(cat /opt/pihole-stack/VERSION 2>/dev/null || echo "(unknown version)") · https://github.com/magicdude4eva/pihole-unbound-redis-failover"
+# Offer a newer pihole-stack first, if someone is there to answer. Then go on with the command.
+case "$cmd $* " in *" --yes "*|*" --remove "*) ;; "help "*|"check "*|"update "*|"roothints "*|"build-unbound "*)
   if [ -z "${PIHOLE_STACK_OFFERED:-}" ] && [ "$(id -u)" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
     "$L/self-update.sh" --offer; rc=$?
     case $rc in 0) export PIHOLE_STACK_OFFERED=1; exec /usr/local/sbin/pihole-stack "$cmd" "$@" ;; 3) ;; *) exit "$rc" ;; esac
@@ -15,7 +16,6 @@ case "$cmd" in
   roothints)     exec "$L/update-roothints.sh" "$@" ;;
   build-unbound) exec "$L/build-unbound.sh" "$@" ;;
   self-update)   exec "$L/self-update.sh" "$@" ;;
-  version)       cat /opt/pihole-stack/VERSION ;;
   uninstall)     exec /opt/pihole-stack/install.sh --uninstall "$@" ;;
   *) cat <<'HELP'
 Usage: sudo pihole-stack COMMAND
@@ -24,9 +24,8 @@ Usage: sudo pihole-stack COMMAND
   roothints        refresh the root hints and the trust anchor now
   build-unbound    optional: build the latest signed Unbound release, if Debian's package is too old for you
                    (you rebuild it for every fix; --remove: back to Debian's package)
-  self-update      install the latest release of pihole-stack itself (--check: only look)
-  version          show the installed version
   uninstall        put the previous configuration back
+If there is a newer release of pihole-stack, every command except uninstall offers it first.
 HELP
   [ "$cmd" = help ] || exit 2 ;;
 esac

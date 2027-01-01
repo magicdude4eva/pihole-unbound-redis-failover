@@ -65,7 +65,15 @@ keep_original() {   # remember what was there before the first install
   if [ -e "$f" ]; then install -d "$STATE/orig$(dirname "$f")"; cp -a "$f" "$STATE/orig$f"; fi
   echo "$f" >> "$STATE/files"
 }
-put() {             # put SOURCE DEST [MODE] : install a file, filling in @PLACEHOLDERS@
+# A service restarts only if something it reads at the start has changed. The mark is a file and is set before the change,
+# so a run that stops halfway is made up for by the next one.
+changed()     { [ -z "$1" ] || touch "$STATE/restart-$1"; }
+restart_if_changed() { # restart_if_changed SERVICE
+  if [ ! -e "$STATE/restart-$1" ] && systemctl is-active -q "$1"; then ok "settings unchanged, not restarted"; return 0; fi
+  [ "$1" != valkey-server ] || changed unbound      # it would log errors for its lost connection to the cache
+  systemctl restart "$1" && rm -f "$STATE/restart-$1"
+}
+put() {             # put SOURCE DEST [MODE] [SERVICE] : install a file, filling in @PLACEHOLDERS@. SERVICE restarts if it changed
   local src=$SRC/$1 dst=$2 mode=${3:-0644} tmp
   tmp=$(mktemp)
   sed -e "s|@THREADS@|$THREADS|g" -e "s|@SLABS@|$SLABS|g" -e "s|@MSG_CACHE@|$MSG_CACHE|g" -e "s|@RRSET_CACHE@|$RRSET_CACHE|g" "$src" > "$tmp"
@@ -74,13 +82,19 @@ put() {             # put SOURCE DEST [MODE] : install a file, filling in @PLACE
   if [ -f "$dst" ] && ! cmp -s "$tmp" "$dst" && [ -f "$STATE/last$dst" ] && ! cmp -s "$STATE/last$dst" "$dst"; then
     cp -a "$dst" "$dst.before-$STAMP"; warn "$dst had local changes, kept as $dst.before-$STAMP"
   fi
+  cmp -s "$tmp" "$dst" || changed "${4:-}"
   install -d "$(dirname "$dst")" "$STATE/last$(dirname "$dst")"
   if [ -f "$dst" ]; then cat "$tmp" > "$dst"; chmod "$mode" "$dst"; else install -m "$mode" "$tmp" "$dst"; fi   # keep owner of existing files
   cp "$tmp" "$STATE/last$dst"; rm -f "$tmp"
 }
-displace() {        # move a conflicting file away, restored by --uninstall
+put_text() {        # put_text DEST SERVICE < text : the same for a generated file
+  local tmp; tmp=$(mktemp); cat > "$tmp"; keep_original "$1"
+  cmp -s "$tmp" "$1" || { changed "$2"; cat "$tmp" > "$1"; }
+  rm -f "$tmp"
+}
+displace() {        # displace FILE SERVICE : move a conflicting file away, restored by --uninstall
   [ -e "$1" ] || return 0
-  keep_original "$1"; rm -f "$1"; ok "moved away: $1"
+  keep_original "$1"; changed "$2"; rm -f "$1"; ok "moved away: $1"
 }
 
 # ---------- Pi-hole settings, with a way back ----------
@@ -95,6 +109,7 @@ ftl_set() {         # ftl_set KEY VALUE
   local old; old=$(to_json "$(ftl_get "$1")")
   [ "$old" = "$2" ] && return 0
   grep -q "^$1	" "$STATE/pihole-settings" 2>/dev/null || printf '%s\t%s\n' "$1" "$old" >> "$STATE/pihole-settings"
+  changed pihole-FTL
   pihole-FTL --config "$1" "$2" >/dev/null || die "Pi-hole rejected $1 = $2"
   ok "Pi-hole $1: ${old:-empty} → $2"
 }
@@ -226,7 +241,7 @@ step_packages() {
 
 step_kernel_time() {
   say "Kernel and time"
-  put files/etc/sysctl.conf /etc/sysctl.d/97-pihole-stack.conf
+  put files/etc/sysctl.conf /etc/sysctl.d/97-pihole-stack.conf 0644 unbound   # it asks for its socket buffers at the start
   sysctl -q -p /etc/sysctl.d/97-pihole-stack.conf || warn "some sysctl values were refused (normal in a container)"
   ok "socket buffers, TCP Fast Open and memory overcommit"
   if [ "$INSTALL_NTP" = yes ]; then
@@ -240,10 +255,10 @@ step_kernel_time() {
 
 step_valkey() {
   say "Valkey"
-  put files/valkey/valkey.conf /etc/valkey/valkey.conf 0640
+  put files/valkey/valkey.conf /etc/valkey/valkey.conf 0640 valkey-server
   chown valkey:valkey /etc/valkey/valkey.conf
-  usermod -aG valkey unbound
-  systemctl enable -q valkey-server; systemctl restart valkey-server || die "Valkey did not start: journalctl -u valkey-server"
+  id -nG unbound | grep -cw valkey >/dev/null || { changed unbound; usermod -aG valkey unbound; }
+  systemctl enable -q valkey-server; restart_if_changed valkey-server || die "Valkey did not start: journalctl -u valkey-server"
   [ "$(valkey-cli -s /run/valkey/valkey.sock ping 2>/dev/null)" = PONG ] || die "Valkey does not answer on its socket."
   ok "answering on /run/valkey/valkey.sock, no TCP port"
 }
@@ -252,26 +267,25 @@ step_unbound() {
   say "Unbound"
   local f d
   for f in /etc/unbound/unbound.conf.d/*.conf; do   # Debian's defaults and other Pi-hole guides define the same options
-    case "$f" in */pihole-stack*.conf) continue ;; */root-auto-trust-anchor-file.conf|*/remote-control.conf) displace "$f"; continue ;; esac
-    if grep -qE '^[[:space:]]*(port|interface|module-config|auto-trust-anchor-file):|^[[:space:]]*name:[[:space:]]*"?\."?[[:space:]]*$' "$f" 2>/dev/null; then displace "$f"; fi
+    case "$f" in */pihole-stack*.conf) continue ;; */root-auto-trust-anchor-file.conf|*/remote-control.conf) displace "$f" unbound; continue ;; esac
+    if grep -qE '^[[:space:]]*(port|interface|module-config|auto-trust-anchor-file):|^[[:space:]]*name:[[:space:]]*"?\."?[[:space:]]*$' "$f" 2>/dev/null; then displace "$f" unbound; fi
   done
-  put files/unbound/pihole-stack.conf /etc/unbound/unbound.conf.d/pihole-stack.conf
-  put files/unbound/localroot.conf /etc/unbound/unbound.conf.d/pihole-stack-localroot.conf
-  f=/etc/unbound/unbound.conf.d/pihole-stack-allow.conf; keep_original "$f"
+  put files/unbound/pihole-stack.conf /etc/unbound/unbound.conf.d/pihole-stack.conf 0644 unbound
+  put files/unbound/localroot.conf /etc/unbound/unbound.conf.d/pihole-stack-localroot.conf 0644 unbound
   { echo "# Written by pihole-stack from REBIND_ALLOW and LOCAL_DOMAIN. These names may resolve to private addresses."
-    echo "server:"; for d in $REBIND_ALLOW $LOCAL_DOMAIN; do echo "    private-domain: \"$d\""; done; } > "$f"
-  put files/unbound/valkey.conf /etc/systemd/system/unbound.service.d/pihole-stack.conf
+    echo "server:"; for d in $REBIND_ALLOW $LOCAL_DOMAIN; do echo "    private-domain: \"$d\""; done; } | put_text /etc/unbound/unbound.conf.d/pihole-stack-allow.conf unbound
+  put files/unbound/valkey.conf /etc/systemd/system/unbound.service.d/pihole-stack.conf 0644 unbound
   put files/unbound/logrotate /etc/logrotate.d/pihole-stack-unbound
   install -d -o unbound -g unbound -m 0755 /var/log/unbound /var/lib/unbound
   [ -s /var/lib/unbound/root.key ]   || install -o unbound -g unbound -m 0644 /usr/share/dns/root.key /var/lib/unbound/root.key
   [ -s /var/lib/unbound/root.hints ] || install -o unbound -g unbound -m 0644 /usr/share/dns/root.hints /var/lib/unbound/root.hints
   if [ -f /etc/apparmor.d/usr.sbin.unbound ]; then
-    put files/unbound/apparmor /etc/apparmor.d/local/usr.sbin.unbound
+    put files/unbound/apparmor /etc/apparmor.d/local/usr.sbin.unbound 0644 unbound
     if command -v aa-enabled >/dev/null && aa-enabled -q 2>/dev/null; then apparmor_parser -r /etc/apparmor.d/usr.sbin.unbound || warn "AppArmor profile not reloaded"; fi
   fi
   /usr/sbin/unbound-checkconf /etc/unbound/unbound.conf >/dev/null || die "Unbound rejects the configuration (see above)."
   systemctl daemon-reload; systemctl enable -q unbound
-  systemctl restart unbound || die "Unbound did not start: journalctl -u unbound"
+  restart_if_changed unbound || die "Unbound did not start: journalctl -u unbound"
   wait_dns 5335 || die "Unbound does not resolve. Is outgoing port 53 (UDP and TCP) blocked? See /var/log/unbound/unbound.log"
   ok "resolving on 127.0.0.1:5335"
   if [ "$UNBOUND_SOURCE" = build ]; then "$STACK_DIR/lib/build-unbound.sh" --yes --force || die "Unbound build failed. The packaged version keeps running."
@@ -312,15 +326,15 @@ step_pihole() {
     fi
     ftl_set database.maxDBdays 14
   fi
-  put files/dnsmasq/pihole-stack.conf /etc/dnsmasq.d/90-pihole-stack.conf
-  local guard=/etc/dnsmasq.d/91-pihole-stack-loopguard.conf; keep_original "$guard"
+  put files/dnsmasq/pihole-stack.conf /etc/dnsmasq.d/90-pihole-stack.conf 0644 pihole-FTL
+  local guard=/etc/dnsmasq.d/91-pihole-stack-loopguard.conf
   if [ -n "$ROUTER_DNS" ]; then
     { echo "# Written by pihole-stack. Answers service-discovery lookups here instead of sending them to the router."
       echo "# If the router sends unknown local names back to Pi-hole, these lookups loop and fill the log."
-      loop_guard; } > "$guard"
+      loop_guard; } | put_text "$guard" pihole-FTL
     rev=$(jq -nc --arg r "true,$LAN_CIDR,$ROUTER_DNS,$LOCAL_DOMAIN" '[$r]')
     ftl_set dns.revServers "$rev"; ftl_set dns.domain.name "$LOCAL_DOMAIN"
-  else rm -f "$guard"; fi
+  elif [ -e "$guard" ]; then changed pihole-FTL; rm -f "$guard"; fi
   ftl_set misc.etc_dnsmasq_d true
   ftl_set dns.upstreams '["127.0.0.1#5335"]'
   ftl_set dns.dnssec false              # Unbound validates; proxy-dnssec passes the result on
@@ -328,7 +342,7 @@ step_pihole() {
   ftl_set database.DBinterval 300
   if [ "$INSTALL_NTP" = yes ]; then ftl_set ntp.ipv4.active false; ftl_set ntp.ipv6.active false; ftl_set ntp.sync.active false; fi
   pihole-FTL dnsmasq-test >/dev/null 2>&1 || die "dnsmasq rejects the configuration: run pihole-FTL dnsmasq-test. Pi-hole was not restarted."
-  systemctl restart pihole-FTL || die "Pi-hole did not start: journalctl -u pihole-FTL"
+  restart_if_changed pihole-FTL || die "Pi-hole did not start: journalctl -u pihole-FTL"
   wait_dns 53 60 || die "Pi-hole does not answer on port 53."
   ok "answering on port 53 through Unbound"
   if [ "$PIHOLE_PRESENT" -eq 0 ] && [ "$(pihole-FTL sqlite3 /etc/pihole/gravity.db 'SELECT COUNT(*) FROM adlist' 2>/dev/null)" = 0 ]; then
@@ -428,7 +442,7 @@ main() {
   say "Finished"
   echo "  Web interface: http://$(hostname -I | awk '{print $1}')/admin"
   [ -n "$NEW_PASSWORD" ] && echo "  Web password:  $NEW_PASSWORD   (shown only now; change it with: sudo pihole setpassword)"
-  echo "  Commands:      sudo pihole-stack check | update | self-update | roothints | build-unbound | uninstall"
+  echo "  Commands:      sudo pihole-stack check | update | roothints | build-unbound | uninstall"
   echo "  Next:          give this machine a fixed address and hand it out as DNS server in your router's DHCP settings."
   [ "$REBOOT" -eq 1 ] && echo "  Reboot once to activate log2ram, then run: sudo pihole-stack check"
   return $rc

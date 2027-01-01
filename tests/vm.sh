@@ -45,11 +45,18 @@ t "own checks and update steps"; vm 'cd /etc/pihole-stack; printf "#!/bin/sh\nec
   printf "#!/bin/sh\nexit 0\n" > check.d/10-own; pihole-stack update --os > /tmp/o 2>&1 || { tail -30 /tmp/o; exit 1; }; grep -x os /root/hook-ran
   chmod 777 post-update.d/10-own; rm /root/hook-ran; pihole-stack update --os > /tmp/o 2>&1; test ! -e /root/hook-ran; grep "skipped: it and its folder" /tmp/o; chmod 755 post-update.d/10-own'
 t "second run, local change is kept"; vm 'echo "# mine" >> /etc/valkey/valkey.conf; cd /root/repo && ./install.sh --yes && ls /etc/valkey/*.before-* && grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf && test -x /etc/pihole-stack/post-update.d/10-own'
+t "only changed services restart"
+vm 'pids() { systemctl show -p MainPID --value valkey-server unbound pihole-FTL | xargs; }
+  cd /root/repo; read -r v u p <<< "$(pids)"; ./install.sh --yes > /tmp/o; test "$(pids)" = "$v $u $p"; grep -c "not restarted" /tmp/o | grep -x 3
+  echo "# mine" >> /etc/valkey/valkey.conf; ./install.sh --yes >/dev/null; read -r v2 u2 p2 <<< "$(pids)"; test "$v2" != "$v"; test "$u2" != "$u"; test "$p2" = "$p"   # Unbound follows Valkey
+  REBIND_ALLOW="plex.direct example.org" ./install.sh --yes >/dev/null; read -r v3 u3 p3 <<< "$(pids)"; test "$u3" != "$u2"; test "$v3 $p3" = "$v2 $p"
+  touch /var/lib/pihole-stack/restart-pihole-FTL; ./install.sh --yes >/dev/null; read -r v4 u4 p4 <<< "$(pids)"; test "$p4" != "$p"; test "$v4 $u4" = "$v3 $u3"
+  systemctl stop unbound; ./install.sh --yes >/dev/null; systemctl is-active unbound; ! ls /var/lib/pihole-stack/restart-* 2>/dev/null || exit 1'
 t "loop guard covers the /24 networks of a /16"; vm 'cd /root/repo && LAN_CIDR=10.0.0.0/16 ./install.sh --yes >/dev/null && grep -c "^local=" /etc/dnsmasq.d/91-pihole-stack-loopguard.conf | grep -x 257
   for n in 0.0 0.7 0.255; do dig @127.0.0.1 lb._dns-sd._udp.$n.0.10.in-addr.arpa PTR +time=3 | grep "status: NXDOMAIN"; done; sleep 1
   if grep "forwarded lb._dns-sd._udp" /var/log/pihole/pihole.log; then echo "sent to the router"; exit 1; fi'
 t "self-update"   # a fake curl plays GitHub: release 99.0.0 is this checkout with another VERSION
-vm 'pihole-stack version | grep -xf /root/repo/VERSION
+vm 'pihole-stack | head -1 | grep -F "pihole-stack $(cat /root/repo/VERSION) "
   cp -r /root/repo /root/r99 && echo 99.0.0 > /root/r99/VERSION && tar -czf /root/r99.tar.gz -C /root r99
   cat > /usr/local/bin/curl <<"SH"
 #!/bin/bash
@@ -63,9 +70,14 @@ SH
   chmod 755 /usr/local/bin/curl
   pihole-stack self-update --check | grep 99.0.0
   /opt/pihole-stack/lib/count-updates.sh; grep -x stack=99.0.0 /var/lib/pihole-stack/updates; /etc/update-motd.d/15-pihole-stack | grep "pihole-stack 99.0.0"
-  echo no | script -qec "pihole-stack update --os" /dev/null > /tmp/o; grep "Not updated" /tmp/o; grep "OS packages" /tmp/o; pihole-stack version | grep -xf /root/repo/VERSION
+  echo no | script -qec "pihole-stack update --os" /dev/null > /tmp/o; grep "Not updated" /tmp/o; grep "OS packages" /tmp/o
+  echo no | script -qec "pihole-stack" /dev/null > /tmp/o; grep "Not updated" /tmp/o; grep "Usage:" /tmp/o
+  echo no | script -qec "pihole-stack check" /dev/null > /tmp/o; grep "Not updated" /tmp/o; grep "✓" /tmp/o | tail -1
+  pihole-stack < /dev/null > /tmp/o; if grep "newer version" /tmp/o; then echo "a script was asked"; exit 1; fi; grep -F "pihole-stack $(cat /root/repo/VERSION) " /tmp/o
+  before=$(systemctl show -p MainPID --value valkey-server unbound pihole-FTL | xargs)
   echo yes | script -qec "pihole-stack build-unbound --force 0" /dev/null > /tmp/o || true; grep "pihole-stack 99.0.0 is installed" /tmp/o; grep "Unknown argument: 0" /tmp/o
-  pihole-stack version | grep -x 99.0.0; grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf; grep -x UNBOUND_SOURCE=package /etc/pihole-stack/stack.conf
+  test "$(systemctl show -p MainPID --value valkey-server unbound pihole-FTL | xargs)" = "$before"   # same settings: DNS was not touched
+  grep "^pihole-stack 99.0.0 " /tmp/o; pihole-stack | head -1 | grep "^pihole-stack 99.0.0 "; grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf; grep -x UNBOUND_SOURCE=package /etc/pihole-stack/stack.conf
   pihole-stack self-update | grep "is current"; grep -x stack= /var/lib/pihole-stack/updates; ls -d /var/tmp/pihole-stack.* 2>/dev/null && exit 1; rm /usr/local/bin/curl; pihole-stack check'
 t "uninstall"; vm '/opt/pihole-stack/install.sh --uninstall --yes; pihole-FTL --config dns.revServers; pihole-FTL --config dns.upstreams; ! pihole-FTL --config dns.revServers | grep true || exit 1; dig @127.0.0.1 example.com +short | grep -E "^[0-9.]+\$"; test ! -e /etc/unbound/unbound.conf.d/pihole-stack.conf; test -e /etc/unbound/unbound.conf.d/remote-control.conf; test -z "$(systemctl --failed --plain --no-legend)"'
 echo; echo "VM test passed."
