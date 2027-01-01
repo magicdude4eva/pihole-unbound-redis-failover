@@ -5,6 +5,7 @@ set -uo pipefail
 step() { printf '\n\033[1;34m▶ %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
 [ "$(id -u)" -eq 0 ] || { echo "Run as root." >&2; exit 1; }
+. "$(dirname "$(readlink -f "$0")")/hooks.sh"
 case "${1:-}" in ""|--os) ;; *) echo "Usage: pihole-stack update [--os]"; exit 2 ;; esac
 
 step "OS packages"
@@ -24,5 +25,16 @@ if command -v rpi-eeprom-update >/dev/null; then step "Bootloader"; rpi-eeprom-u
 step "Check"
 /opt/pihole-stack/lib/check.sh; rc=$?
 /opt/pihole-stack/lib/count-updates.sh || true
+
+# Your own steps, for example telling a failover to update. Never after a failed check.
+if [ "$rc" -ne 0 ]; then
+  [ -z "$(hooks post-update.d 2>/dev/null)" ] || warn "The check failed, so the scripts in $HOOKS/post-update.d did not run."
+else
+  export PIHOLE_STACK_UPDATE=full; [ "${1:-}" = --os ] && PIHOLE_STACK_UPDATE=os
+  while read -r h <&3; do
+    [ -n "$h" ] || continue
+    step "${h##*/}"; "$h" 3<&- || { warn "${h##*/} failed (exit code $?)"; rc=1; }
+  done 3<<<"$(hooks post-update.d)"
+fi
 [ -f /run/reboot-required ] && warn "Reboot required: $(tr '\n' ' ' < /run/reboot-required.pkgs 2>/dev/null)"
 exit $rc
