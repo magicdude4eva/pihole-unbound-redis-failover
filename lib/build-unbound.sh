@@ -10,6 +10,9 @@ DROPIN=/etc/systemd/system/unbound.service.d/pihole-stack-build.conf
 KEYS=/opt/pihole-stack/keys/nlnetlabs-releases-g2.asc
 TOOLS="unbound unbound-control unbound-checkconf unbound-anchor"
 fail() { echo "✗ $*" >&2; exit 1; }
+retry() {           # retry COMMAND... : up to 3 times. apt's own retries don't cover every dropped connection.
+  local i; for i in 5 10; do "$@" && return 0; echo "  ! Failed, trying again in $i seconds: $1 $2" >&2; sleep "$i"; done; "$@"
+}
 [ "$(id -u)" -eq 0 ] || fail "Run as root."
 
 use_package() {
@@ -43,7 +46,7 @@ done
 named=$want
 if [ -z "$want" ]; then
   # The release page redirects to the newest version. GitHub's API would refuse after 60 requests per hour and address.
-  want=$(curl -fsSLI -m 20 -o /dev/null -w '%{url_effective}' https://github.com/NLnetLabs/unbound/releases/latest) || fail "GitHub not reachable."
+  want=$(curl -fsSLI -m 20 --retry 3 --retry-all-errors -o /dev/null -w '%{url_effective}' https://github.com/NLnetLabs/unbound/releases/latest) || fail "GitHub not reachable."
   want=${want##*/release-}
 fi
 [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Unexpected version: $want"
@@ -60,12 +63,12 @@ if [ -z "$old" ] && [ -z "$named" ] && [ "$force" -eq 0 ]; then
 fi
 
 echo "Building Unbound $want (now: ${old:-Debian package})"
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends build-essential pkg-config bison flex gnupg gpgv \
+DEBIAN_FRONTEND=noninteractive retry apt-get install -y -qq --no-install-recommends build-essential pkg-config bison flex gnupg gpgv \
   libssl-dev libexpat1-dev libevent-dev libhiredis-dev libnghttp2-dev libsystemd-dev libprotobuf-c-dev protobuf-c-compiler libfstrm-dev >/dev/null
 
 work=$(mktemp -d /var/tmp/unbound-build.XXXXXX); trap 'rm -rf "$work"' EXIT; cd "$work"
 url=https://nlnetlabs.nl/downloads/unbound/unbound-$want.tar.gz
-curl -fsSL -m 180 -o src.tar.gz "$url" && curl -fsSL -m 30 -o src.tar.gz.asc "$url.asc" || fail "Download failed."
+curl -fsSL -m 180 --retry 3 --retry-all-errors -o src.tar.gz "$url" && curl -fsSL -m 30 --retry 3 --retry-all-errors -o src.tar.gz.asc "$url.asc" || fail "Download failed."
 gpg --dearmor < "$KEYS" > keys.gpg 2>/dev/null
 gpgv --keyring "$work/keys.gpg" src.tar.gz.asc src.tar.gz 2> sig.txt || { cat sig.txt >&2; fail "The release is not signed by NLnet Labs' release key. Not building."; }
 echo "✓ Signature: $(sed -n 's/.*Good signature from //p' sig.txt)"

@@ -99,7 +99,10 @@ ftl_set() {         # ftl_set KEY VALUE
   ok "Pi-hole $1: ${old:-empty} → $2"
 }
 
-apt_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@" >/dev/null || die "apt could not install: $*"; }
+retry() {           # retry COMMAND... : up to 3 times. apt's own retries don't cover every dropped connection.
+  local i; for i in 5 10; do "$@" && return 0; echo "  ! Failed, trying again in $i seconds: $1 $2" >&2; sleep "$i"; done; "$@"
+}
+apt_install() { DEBIAN_FRONTEND=noninteractive retry apt-get install -y -qq --no-install-recommends "$@" >/dev/null || die "apt could not install: $*"; }
 installed()   { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 wait_dns()    { local _; for _ in $(seq 1 "${2:-30}"); do dig @127.0.0.1 -p "$1" . NS +short +time=2 +tries=1 2>/dev/null | grep -q 'root-servers' && return 0; sleep 1; done; return 1; }
 
@@ -109,7 +112,7 @@ fetch_source() {    # when piped from curl: get the rest of the repository
   if [ -n "$here" ] && [ -f "$here/files/unbound/pihole-stack.conf" ]; then SRC=$here; return; fi
   command -v curl >/dev/null || die "curl is missing."
   SRC=$(mktemp -d); trap 'rm -rf "$SRC"' EXIT
-  curl -fsSL "https://github.com/$REPO/archive/${REF:-main}.tar.gz" | tar -xz -C "$SRC" --strip-components=1 \
+  curl -fsSL --retry 3 --retry-all-errors -o "$SRC/src.tar.gz" "https://github.com/$REPO/archive/${REF:-main}.tar.gz" && tar -xzf "$SRC/src.tar.gz" -C "$SRC" --strip-components=1 \
     || die "Could not download $REPO (${REF:-main})."
 }
 
@@ -209,7 +212,7 @@ save_settings() {
 
 step_packages() {
   say "Packages"
-  apt-get update -qq || die "apt-get update failed."
+  retry apt-get update -qq || die "apt-get update failed."
   apt_install ca-certificates curl jq bind9-dnsutils iproute2 logrotate dns-root-data
   # Masked while installing: Debian starts Unbound on port 53, which belongs to Pi-hole.
   installed unbound || systemctl mask unbound.service >/dev/null 2>&1
@@ -298,7 +301,7 @@ step_pihole() {
     install -d -m 0755 /etc/pihole
     [ -f /etc/pihole/pihole.toml ] || printf '[dns]\n  upstreams = [ "127.0.0.1#5335" ]\n' > /etc/pihole/pihole.toml
     local script; script=$(mktemp)
-    curl -fsSL -o "$script" https://install.pi-hole.net || die "Could not download the Pi-hole installer."
+    curl -fsSL --retry 3 --retry-all-errors -o "$script" https://install.pi-hole.net || die "Could not download the Pi-hole installer."
     bash "$script" --unattended || die "The Pi-hole installer failed (output above)."
     rm -f "$script"
     # The unattended mode sets no password, which would leave the web interface open.
@@ -356,10 +359,10 @@ step_log2ram() {
   if ! installed log2ram; then
     [ "$(du -sm /var/log | cut -f1)" -lt "$(( ${LOG2RAM_SIZE%M} * 8 / 10 ))" ] \
       || { warn "/var/log is too large for $LOG2RAM_SIZE. Clean it up or raise LOG2RAM_SIZE, then run again. log2ram skipped."; return 0; }
-    curl -fsSL https://azlux.fr/repo.gpg -o /usr/share/keyrings/azlux-archive-keyring.gpg || { warn "log2ram repository not reachable, skipped"; return 0; }
+    curl -fsSL --retry 3 --retry-all-errors https://azlux.fr/repo.gpg -o /usr/share/keyrings/azlux-archive-keyring.gpg || { warn "log2ram repository not reachable, skipped"; return 0; }
     keep_original /etc/apt/sources.list.d/azlux.list
     echo "deb [arch=$arch signed-by=/usr/share/keyrings/azlux-archive-keyring.gpg] http://packages.azlux.fr/debian/ ${VERSION_CODENAME:-stable} main" > /etc/apt/sources.list.d/azlux.list
-    if ! { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq log2ram >/dev/null; }; then
+    if ! { retry apt-get update -qq && DEBIAN_FRONTEND=noninteractive retry apt-get install -y -qq log2ram >/dev/null; }; then
       rm -f /etc/apt/sources.list.d/azlux.list; apt-get update -qq; warn "log2ram could not be installed, skipped"; return 0
     fi
   fi
