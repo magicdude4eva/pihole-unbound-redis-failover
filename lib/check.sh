@@ -32,7 +32,7 @@ if ss -Hlntu 'sport = :5335' | awk '{print $5}' | grep -qv '^127\.0\.0\.1:'; the
 # Blocking: take names from the loaded lists, so this works with any blocklist.
 if [ "$(pihole-FTL --config dns.blocking.active 2>/dev/null)" = true ]; then
   hit=""
-  for d in $(pihole-FTL sqlite3 -readonly /etc/pihole/gravity.db "SELECT domain FROM gravity WHERE domain NOT LIKE '%|%' AND domain LIKE '%.%' LIMIT 5;" 2>/dev/null) \
+  for d in $(pihole-FTL sqlite3 -readonly /etc/pihole/gravity.db "SELECT domain FROM gravity WHERE domain NOT LIKE '%|%' AND domain LIKE '%.%' AND domain NOT LIKE '%local%' LIMIT 5;" 2>/dev/null) \
            $(pihole-FTL sqlite3 -readonly /etc/pihole/gravity.db "SELECT substr(domain,3,length(domain)-3) FROM gravity WHERE domain LIKE '||%^' LIMIT 5;" 2>/dev/null); do
     [ "$(dig @127.0.0.1 "$d" +short +time=3 | head -1)" = 0.0.0.0 ] && { hit=$d; break; }
   done

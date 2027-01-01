@@ -24,7 +24,7 @@ use_build() {
 }
 healthy() {
   local i
-  for i in $(seq 1 20); do dig @127.0.0.1 -p 5335 example.com +short +time=3 +tries=1 | grep -c . >/dev/null && break; [ "$i" -lt 20 ] || { echo "example.com does not resolve"; return 1; }; sleep 1; done
+  for i in $(seq 1 20); do dig @127.0.0.1 -p 5335 example.com +short +time=3 +tries=1 | grep -cE '^[0-9.]+$' >/dev/null && break; [ "$i" -lt 20 ] || { echo "example.com does not resolve"; return 1; }; sleep 1; done
   dig @127.0.0.1 -p 5335 sigfail.verteiltesysteme.net +time=5 | grep -c 'status: SERVFAIL' >/dev/null || { echo "DNSSEC check failed"; return 1; }
 }
 

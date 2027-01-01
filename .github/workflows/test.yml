@@ -11,26 +11,27 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: shellcheck -S warning install.sh lib/*.sh files/motd/* files/etc/pihole-stack failover/*.sh extras/*.sh tests/*.sh
       - run: cp failover/env.example failover/.env && docker compose -f failover/compose.yaml --profile sync config -q
 
   debian-vm:
+    strategy: { fail-fast: false, matrix: { part: [install, build] } }
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils >/dev/null
           sudo chmod 666 /dev/kvm
-      - run: tests/vm.sh
+      - run: tests/vm.sh ${{ matrix.part }}
 
   arm64-container:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: |
           printf 'FROM debian:trixie\nRUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv curl iproute2 procps >/dev/null\nCMD ["/sbin/init"]\n' | docker build -q -t systemd -
           docker run -d --name pi --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run -v "$PWD:/repo:ro" systemd
@@ -42,7 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - working-directory: failover
         run: |
           cp env.example .env; mkdir -p secrets; echo test > secrets/admin_password; touch secrets/sync_primary secrets/sync_replicas
@@ -52,7 +53,7 @@ jobs:
           for _ in $(seq 1 60); do s=$(docker inspect -f '{{.State.Health.Status}}' pihole-failover); [ "$s" = healthy ] && break; sleep 5; done
           docker logs pihole-failover 2>&1 | tail -40
           [ "$s" = healthy ]
-          dig @192.168.1.201 example.com +short | grep .
+          dig @192.168.1.201 example.com +short | grep -E '^[0-9.]+$'
           dig @192.168.1.201 sigfail.verteiltesysteme.net | grep 'status: SERVFAIL'
           docker exec pihole-failover valkey-cli -s /run/valkey/valkey.sock dbsize | grep -v '^0$'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://192.168.1.201/api/dns/upstreams)" = 401

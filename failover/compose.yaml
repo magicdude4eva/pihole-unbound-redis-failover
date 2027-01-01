@@ -16,7 +16,7 @@ services:
     restart: unless-stopped
     mem_limit: 1536m
     shm_size: 256m                       # Docker's default of 64 MB can crash Pi-hole during a query flood
-    dns: [127.0.0.1]                     # its own lookups must not depend on the primary
+    dns: [127.0.0.1, 9.9.9.9]            # its own lookups must not depend on the primary; Quad9 only for the very first start
     networks:
       lan:
         ipv4_address: ${FAILOVER_IP}

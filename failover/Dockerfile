@@ -29,8 +29,9 @@ COPY entrypoint.sh /usr/local/bin/failover-entrypoint.sh
 RUN set -eux; chmod 0755 /usr/local/bin/failover-entrypoint.sh; unbound -V | head -1; \
     install -d /usr/share/unbound; curl -fsSL -o /usr/share/unbound/root.hints https://www.internic.net/domain/named.root; \
     unbound-anchor -a /usr/share/unbound/root.key -r /usr/share/unbound/root.hints || test -s /usr/share/unbound/root.key
-# Both paths, so a dead Unbound behind a living Pi-hole also counts as unhealthy
+# Both paths, so a dead Unbound behind a living Pi-hole also counts as unhealthy.
+# Look for an address: dig +short prints connection errors to stdout, so "any output" would always pass.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
-  CMD dig +short +tries=1 +time=3 @127.0.0.1 -p 5335 example.com | grep -q . \
-   && dig +short +tries=1 +time=3 @127.0.0.1 example.com | grep -q . || exit 1
+  CMD dig +short +tries=1 +time=3 @127.0.0.1 -p 5335 example.com | grep -qE '^[0-9.]+$' \
+   && dig +short +tries=1 +time=3 @127.0.0.1 example.com | grep -qE '^[0-9.]+$' || exit 1
 ENTRYPOINT ["/usr/local/bin/failover-entrypoint.sh"]
