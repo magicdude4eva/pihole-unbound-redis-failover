@@ -13,7 +13,8 @@ Usage: sudo pihole-stack COMMAND
   check            test Valkey, Unbound, DNSSEC, blocking and your own list of names
   update           update the OS, Pi-hole and a self-built Unbound (--os: only the OS)
   roothints        refresh the root hints and the trust anchor now
-  build-unbound    build the latest signed Unbound release (--remove: back to Debian's package)
+  build-unbound    optional: build the latest signed Unbound release, if Debian's package is too old for you
+                   (you rebuild it for every fix; --remove: back to Debian's package)
   uninstall        put the previous configuration back
 HELP
   [ "$cmd" = help ] || exit 2 ;;
