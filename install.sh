@@ -279,9 +279,20 @@ step_unbound() {
   ok "monthly refresh of the root hints and trust anchor"
 }
 
+loop_guard() {      # devices ask for _dns-sd._udp.<network address, reversed>, which depends on their own netmask
+  local a b c len i; IFS=./ read -r a b c _ len <<<"$LAN_CIDR"
+  echo "local=/_dns-sd._udp.$LOCAL_DOMAIN/"
+  case "$len" in
+    24) echo "local=/_dns-sd._udp.$c.$b.$a.in-addr.arpa/"; echo "local=/_dns-sd._udp.0.$c.$b.$a.in-addr.arpa/" ;;
+    8)  echo "local=/_dns-sd._udp.0.0.0.$a.in-addr.arpa/"     # devices with a /8 netmask
+        b=$(cut -d. -f2 <<<"$ROUTER_DNS") ;;&                  # all of its 65536 /24 networks are too many: take the router's /16
+    8|16) for i in $(seq 0 255); do echo "local=/_dns-sd._udp.0.$i.$b.$a.in-addr.arpa/"; done ;;
+  esac
+}
+
 step_pihole() {
   say "Pi-hole"
-  local pw rev net
+  local pw rev
   if [ "$PIHOLE_PRESENT" -eq 0 ]; then
     # Pi-hole's unattended mode needs an existing pihole.toml; the upstream is then right from the start.
     install -d -m 0755 /etc/pihole
@@ -301,11 +312,9 @@ step_pihole() {
   put files/dnsmasq/pihole-stack.conf /etc/dnsmasq.d/90-pihole-stack.conf
   local guard=/etc/dnsmasq.d/91-pihole-stack-loopguard.conf; keep_original "$guard"
   if [ -n "$ROUTER_DNS" ]; then
-    net=$(awk -F'[./]' '{ if ($5==24) print $3"."$2"."$1; else if ($5==16) print $2"."$1; else print $1 }' <<<"$LAN_CIDR")
     { echo "# Written by pihole-stack. Answers service-discovery lookups here instead of sending them to the router."
       echo "# If the router sends unknown local names back to Pi-hole, these lookups loop and fill the log."
-      echo "local=/_dns-sd._udp.$LOCAL_DOMAIN/"; echo "local=/_dns-sd._udp.$net.in-addr.arpa/"
-      [[ "$LAN_CIDR" == */24 ]] && echo "local=/_dns-sd._udp.0.$net.in-addr.arpa/"; } > "$guard"
+      loop_guard; } > "$guard"
     rev=$(jq -nc --arg r "true,$LAN_CIDR,$ROUTER_DNS,$LOCAL_DOMAIN" '[$r]')
     ftl_set dns.revServers "$rev"; ftl_set dns.domain.name "$LOCAL_DOMAIN"
   else rm -f "$guard"; fi
