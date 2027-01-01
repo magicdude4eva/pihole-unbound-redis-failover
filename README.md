@@ -75,14 +75,13 @@ sudo pihole-stack update
 
 Updates the OS and Pi-hole, then runs the check. Nothing updates by itself: DNS is the wrong thing to break at night. `--os` leaves Pi-hole out.
 
-If there is a newer [release](https://github.com/magicdude4eva/pihole-unbound-redis-failover/releases) of pihole-stack, `update` and `build-unbound` offer it first, and the banner shows it. Nothing is installed without your yes.
+If there is a newer [release](https://github.com/magicdude4eva/pihole-unbound-redis-failover/releases) of pihole-stack, `pihole-stack` offers it when you run it, with or without a command, and the banner shows it. Nothing is installed without your yes; without an answer it goes on after 30 seconds. An update restarts Pi-hole, Unbound and Valkey only if their settings changed, so most of them don't interrupt DNS. Scripts are never asked: they can use `pihole-stack self-update --yes`, or `--check` to only look.
 
 To add your own checks and update steps, see [Your own scripts](docs/extras.md#your-own-scripts).
 
 | Command | |
 |---|---|
 | `pihole-stack build-unbound` | Build the latest Unbound release from source, if it is newer than Debian's package |
-| `pihole-stack self-update` | Install the latest release of pihole-stack itself, with your saved settings (`--check`: only look) |
 | `pihole-stack roothints` | Refresh root hints and trust anchor now |
 | `pihole-stack uninstall` | Put the previous configuration back |
 
