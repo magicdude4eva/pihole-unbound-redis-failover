@@ -23,6 +23,8 @@ git archive HEAD | vm 'mkdir -p /root/repo && tar -x -C /root/repo'
 t "dry run changes nothing"; vm 'cd /root/repo && ./install.sh --yes --dry-run && test ! -e /etc/pihole-stack && test ! -e /var/lib/pihole-stack'
 t "install"; vm 'cd /root/repo && ROUTER_DNS=10.0.2.3 LAN_CIDR=10.0.2.0/24 LOCAL_DOMAIN=home.arpa REBIND_ALLOW=plex.direct ./install.sh --yes'
 if [ "$PART" = build ]; then
+  # Who answers for GitHub? Helps to tell a network problem of the test machine from one of this setup.
+  vm 'cat /etc/resolv.conf; getent hosts api.github.com; curl -sv -m 20 -o /dev/null https://api.github.com/zen 2>&1 | grep -iE "issuer|subject|SSL|HTTP/" || true'
   t "build Unbound"; vm 'pihole-stack build-unbound --yes && pihole-stack check && unbound -V | head -1 && readlink -f /proc/$(pidof unbound)/exe'
   t "back to the package"; vm 'pihole-stack build-unbound --remove && readlink -f /proc/$(pidof unbound)/exe | grep -x /usr/sbin/unbound'
   echo; echo "VM test passed."; exit 0
