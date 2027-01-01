@@ -14,7 +14,7 @@ cloud-localds "$W/seed.iso" "$W/user"
 qemu-system-x86_64 -enable-kvm -cpu host -m 2048 -smp 2 -nographic -drive file="$W/disk.qcow2",if=virtio -drive file="$W/seed.iso",if=virtio,format=raw \
   -nic user,model=virtio,hostfwd=tcp:127.0.0.1:2222-:22 > "$W/console.log" 2>&1 &
 trap 'kill %1 2>/dev/null || true' EXIT
-vm() { ssh -q -i "$W/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@127.0.0.1 "$@"; }
+vm() { ssh -q -i "$W/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@127.0.0.1 "set -e; $*"; }
 up() { for _ in $(seq 1 60); do vm true 2>/dev/null && return; sleep 3; done; tail -50 "$W/console.log"; exit 1; }
 t() { echo; echo "===== $*"; }
 
@@ -27,15 +27,15 @@ if [ "$PART" = build ]; then
   t "back to the package"; vm 'pihole-stack build-unbound --remove && readlink -f /proc/$(pidof unbound)/exe | grep -x /usr/sbin/unbound'
   echo; echo "VM test passed."; exit 0
 fi
-t "AppArmor is active for Unbound"; vm 'aa-enabled; grep unbound /proc/$(pidof unbound)/attr/current; ! journalctl -b -k --no-pager | grep -i "apparmor=\"DENIED\".*unbound" | grep -v net_admin'
+t "AppArmor is active for Unbound"; vm 'aa-enabled; grep unbound /proc/$(pidof unbound)/attr/current; if journalctl -b -k --no-pager | grep -i "apparmor=\"DENIED\".*unbound" | grep -v net_admin; then exit 1; fi'
 # net_admin: Unbound first tries to force its buffer size, then asks normally. Did it get the 4 MB?
 vm '! grep -iE "(rcvbuf|sndbuf).*not granted" /var/log/unbound/unbound.log'
 t "web interface needs a password"; vm 'test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/api/stats/upstreams)" = 401'
 t "reboot"; vm 'systemctl reboot' || true; sleep 15; up; sleep 20
 vm 'pihole-stack check'; vm 'findmnt /var/log | grep log2ram'
 t "banner"; vm '/etc/update-motd.d/15-pihole-stack'
-t "timers"; vm 'systemctl list-timers --no-pager | grep pihole-stack; systemctl start pihole-stack-roothints.service; systemctl --failed --no-pager; logrotate -f /etc/logrotate.d/pihole-stack-unbound; sleep 1; test -s /var/log/unbound/unbound.log.1; unbound-control status | head -2'
+t "timers"; vm 'systemctl list-timers --no-pager | grep pihole-stack; systemctl start pihole-stack-roothints.service; test -z "$(systemctl --failed --plain --no-legend)"; logrotate -f /etc/logrotate.d/pihole-stack-unbound; sleep 1; test -s /var/log/unbound/unbound.log.1; unbound-control status | head -2'
 t "a failing check is noticed"; vm 'echo "A cloudflare.com NOERROR 1.2.3.4" >> /etc/pihole-stack/dns-tests.conf; if pihole-stack check >/tmp/o; then echo "not noticed"; exit 1; fi; grep "✗" /tmp/o; sed -i "$ d" /etc/pihole-stack/dns-tests.conf'
 t "second run, local change is kept"; vm 'echo "# mine" >> /etc/valkey/valkey.conf; cd /root/repo && ./install.sh --yes && ls /etc/valkey/*.before-* && grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf'
-t "uninstall"; vm 'set -e; /opt/pihole-stack/install.sh --uninstall --yes; test "$(pihole-FTL --config dns.revServers)" = "[]"; dig @127.0.0.1 example.com +short | grep -E "^[0-9.]+\$"; test ! -e /etc/unbound/unbound.conf.d/pihole-stack.conf; test -e /etc/unbound/unbound.conf.d/remote-control.conf; systemctl --failed --no-pager'
+t "uninstall"; vm '/opt/pihole-stack/install.sh --uninstall --yes; pihole-FTL --config dns.revServers; pihole-FTL --config dns.upstreams; ! pihole-FTL --config dns.revServers | grep true || exit 1; dig @127.0.0.1 example.com +short | grep -E "^[0-9.]+\$"; test ! -e /etc/unbound/unbound.conf.d/pihole-stack.conf; test -e /etc/unbound/unbound.conf.d/remote-control.conf; test -z "$(systemctl --failed --plain --no-legend)"'
 echo; echo "VM test passed."

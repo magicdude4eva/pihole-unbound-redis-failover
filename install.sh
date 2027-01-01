@@ -383,7 +383,10 @@ uninstall() {
   done < "$STATE/files"
   rm -f /usr/local/sbin/unbound /usr/local/sbin/unbound-{control,checkconf,anchor}
   systemctl daemon-reload
-  command -v pihole-FTL >/dev/null && systemctl restart pihole-FTL
+  if command -v pihole-FTL >/dev/null; then
+    systemctl restart pihole-FTL
+    if wait_dns 53 60; then ok "Pi-hole answers"; else warn "Pi-hole does not answer yet. Check: dig @127.0.0.1 example.com, and its upstream servers"; fi
+  fi
   rm -rf "$STACK_DIR" "$STATE"
   ok "Done. Unbound and Valkey are stopped but still installed: apt purge unbound valkey-server log2ram"
   ok "Your settings are still in $CONF_DIR"
