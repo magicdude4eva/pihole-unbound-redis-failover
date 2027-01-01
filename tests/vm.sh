@@ -36,6 +36,12 @@ vm 'pihole-stack check'; vm 'findmnt /var/log | grep log2ram'
 t "banner"; vm '/etc/update-motd.d/15-pihole-stack'
 t "timers"; vm 'systemctl list-timers --no-pager | grep pihole-stack; systemctl start pihole-stack-roothints.service; test -z "$(systemctl --failed --plain --no-legend)"; logrotate -f /etc/logrotate.d/pihole-stack-unbound; sleep 1; test -s /var/log/unbound/unbound.log.1; unbound-control status | head -2'
 t "a failing check is noticed"; vm 'echo "A cloudflare.com NOERROR 1.2.3.4" >> /etc/pihole-stack/dns-tests.conf; if pihole-stack check >/tmp/o; then echo "not noticed"; exit 1; fi; grep "✗" /tmp/o; sed -i "$ d" /etc/pihole-stack/dns-tests.conf'
-t "second run, local change is kept"; vm 'echo "# mine" >> /etc/valkey/valkey.conf; cd /root/repo && ./install.sh --yes && ls /etc/valkey/*.before-* && grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf'
+t "own checks and update steps"; vm 'cd /etc/pihole-stack; printf "#!/bin/sh\necho own-output; exit 3\n" > check.d/10-own; printf "#!/bin/sh\necho \$PIHOLE_STACK_UPDATE > /root/hook-ran\n" > post-update.d/10-own
+  chmod 755 check.d/10-own post-update.d/10-own
+  if pihole-stack check > /tmp/o; then echo "failing check.d not noticed"; exit 1; fi; grep "10-own (exit code 3)" /tmp/o; grep own-output /tmp/o
+  if pihole-stack update --os > /tmp/o 2>&1; then echo "update ignored the failed check"; exit 1; fi; test ! -e /root/hook-ran; grep "did not run" /tmp/o
+  printf "#!/bin/sh\nexit 0\n" > check.d/10-own; pihole-stack update --os > /tmp/o 2>&1 || { tail -30 /tmp/o; exit 1; }; grep -x os /root/hook-ran
+  chmod 777 post-update.d/10-own; rm /root/hook-ran; pihole-stack update --os > /tmp/o 2>&1; test ! -e /root/hook-ran; grep "skipped: it and its folder" /tmp/o; chmod 755 post-update.d/10-own'
+t "second run, local change is kept"; vm 'echo "# mine" >> /etc/valkey/valkey.conf; cd /root/repo && ./install.sh --yes && ls /etc/valkey/*.before-* && grep -q ROUTER_DNS=10.0.2.3 /etc/pihole-stack/stack.conf && test -x /etc/pihole-stack/post-update.d/10-own'
 t "uninstall"; vm '/opt/pihole-stack/install.sh --uninstall --yes; pihole-FTL --config dns.revServers; pihole-FTL --config dns.upstreams; ! pihole-FTL --config dns.revServers | grep true || exit 1; dig @127.0.0.1 example.com +short | grep -E "^[0-9.]+\$"; test ! -e /etc/unbound/unbound.conf.d/pihole-stack.conf; test -e /etc/unbound/unbound.conf.d/remote-control.conf; test -z "$(systemctl --failed --plain --no-legend)"'
 echo; echo "VM test passed."

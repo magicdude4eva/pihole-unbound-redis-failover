@@ -31,6 +31,25 @@ sudo pihole-FTL --config webserver.domain pihole.example.com && sudo pihole-FTL 
 
 acme.sh renews it by its own cron job. Each renewal restarts Pi-hole, which takes a few seconds.
 
+## Your own scripts
+
+Executable files in these two folders run as root, in the order of their names. The installer creates the folders and never changes what is in them.
+
+| Folder in `/etc/pihole-stack` | When |
+|---|---|
+| `check.d` | At the end of every `pihole-stack check`. Any exit code other than 0 counts as a failed check, and only then is the output shown. |
+| `post-update.d` | At the end of `pihole-stack update`, only if the check passed. A failed script makes the update command fail too. `PIHOLE_STACK_UPDATE` is `full`, or `os` after `update --os`. |
+
+For example, `/etc/pihole-stack/post-update.d/50-failover` tells a NAS which Unbound version to build for the failover:
+
+```bash
+#!/bin/bash
+set -e
+unbound -V | awk 'NR==1{print $2}' > /mnt/nas/failover/requested-version
+```
+
+Then `sudo chmod 755 /etc/pihole-stack/post-update.d/50-failover`. Files that are not executable, or that someone other than root can change, are skipped with a message. To switch one off, add `.disabled` to its name.
+
 ## Backup
 
 - **Settings**: Settings > Teleporter in Pi-hole, after larger changes.

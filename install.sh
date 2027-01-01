@@ -193,7 +193,7 @@ plan() {
 }
 
 save_settings() {
-  install -d -m 0755 "$CONF_DIR" "$STATE"
+  install -d -m 0755 "$CONF_DIR" "$CONF_DIR/check.d" "$CONF_DIR/post-update.d" "$STATE"
   { echo "# Settings of pihole-stack. Run the installer again to apply changes."; local v; for v in $SETTINGS; do printf '%s=%q\n' "$v" "${!v}"; done; } > "$CONF"
   install -d "$STACK_DIR"
   if [ "$SRC" != "$STACK_DIR" ]; then

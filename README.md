@@ -75,6 +75,8 @@ sudo pihole-stack update
 
 Updates the OS and Pi-hole, then runs the check. Nothing updates by itself: DNS is the wrong thing to break at night. `--os` leaves Pi-hole out.
 
+To add your own checks and update steps, see [Your own scripts](docs/extras.md#your-own-scripts).
+
 | Command | |
 |---|---|
 | `pihole-stack build-unbound` | Build the latest Unbound release from source |
@@ -100,7 +102,7 @@ curl -fsSL https://raw.githubusercontent.com/magicdude4eva/pihole-unbound-redis-
 - [Tuning](docs/tuning.md): every setting that differs from the default, and why
 - [Network](docs/network.md): local names, split DNS, and how two DNS servers can loop
 - [Failover](docs/failover.md): a second Pi-hole on a NAS or another Pi
-- [Extras](docs/extras.md): blocklists, HTTPS certificate, SD card backup
+- [Extras](docs/extras.md): blocklists, HTTPS certificate, your own scripts, SD card backup
 
 ## What is tested
 

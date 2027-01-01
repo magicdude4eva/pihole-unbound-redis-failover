@@ -9,6 +9,7 @@ good() { printf '  \033[1;32m✓\033[0m %s\n' "$*"; }
 bad()  { printf '  \033[1;31m✗ %s\033[0m\n' "$*"; fails=$((fails + 1)); }
 test_() { local text=$1; shift; if "$@" >/dev/null 2>&1; then good "$text"; else bad "$text"; fi; }
 [ "$(id -u)" -eq 0 ] || { echo "Run as root." >&2; exit 2; }
+. "$(dirname "$(readlink -f "$0")")/hooks.sh"
 
 for s in valkey-server unbound pihole-FTL; do test_ "$s is running and starts at boot" sh -c "systemctl is-active -q $s && systemctl is-enabled -q $s"; done
 
@@ -61,6 +62,12 @@ if [ -f "$TESTS" ]; then
   done < "$TESTS"
   [ "$diffs" -eq 0 ] && good "$n names from dns-tests.conf answer as expected"
 fi
+
+# Your own checks: exit code 0 is a pass. The output is shown only if one fails.
+while read -r h; do
+  [ -n "$h" ] || continue
+  if out=$("$h" 2>&1 </dev/null); then good "${h##*/}"; else bad "${h##*/} (exit code $?)"; [ -z "$out" ] || sed 's/^/      /' <<<"$out"; fi
+done <<<"$(hooks check.d)"
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; exit 1; fi
