@@ -25,7 +25,8 @@ if info=$(timeout 2 valkey-cli -s /run/valkey/valkey.sock info 2>/dev/null | tr 
 fi
 if [ -r /var/lib/pihole-stack/updates ]; then
   n=$(sed -n 's/^packages=\([0-9]*\)$/\1/p' /var/lib/pihole-stack/updates); u=$(sed -n 's/^unbound=\([0-9.]*\)$/\1/p' /var/lib/pihole-stack/updates)
-  if [ "${n:-0}" -gt 0 ] || [ -n "$u" ]; then row Updates "${n:-0} package(s)${u:+, Unbound $u}" "sudo pihole-stack update"; else row Updates none; fi
+  s=$(sed -n 's/^stack=\([0-9.]*\)$/\1/p' /var/lib/pihole-stack/updates)
+  if [ "${n:-0}" -gt 0 ] || [ -n "$u$s" ]; then row Updates "${n:-0} package(s)${u:+, Unbound $u}${s:+, pihole-stack $s}" "sudo pihole-stack update"; else row Updates none; fi
 fi
 [ -f /run/reboot-required ] && printf '\n %s\n' "$(c 214 'Reboot required')"
 echo

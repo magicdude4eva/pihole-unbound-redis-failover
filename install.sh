@@ -201,8 +201,8 @@ save_settings() {
   install -d "$STACK_DIR"
   if [ "$SRC" != "$STACK_DIR" ]; then
     rm -rf "${STACK_DIR:?}/lib" "$STACK_DIR/files" "$STACK_DIR/keys"
-    cp -r "$SRC/lib" "$SRC/files" "$SRC/keys" "$SRC/install.sh" "$STACK_DIR/"
-    chown -R root:root "$STACK_DIR/lib" "$STACK_DIR/files" "$STACK_DIR/keys" "$STACK_DIR/install.sh"
+    cp -r "$SRC/lib" "$SRC/files" "$SRC/keys" "$SRC/install.sh" "$SRC/VERSION" "$STACK_DIR/"
+    chown -R root:root "$STACK_DIR/lib" "$STACK_DIR/files" "$STACK_DIR/keys" "$STACK_DIR/install.sh" "$STACK_DIR/VERSION"
   fi
   chmod 0755 "$STACK_DIR/install.sh" "$STACK_DIR"/lib/*.sh
   put files/etc/pihole-stack /usr/local/sbin/pihole-stack 0755
@@ -428,7 +428,7 @@ main() {
   say "Finished"
   echo "  Web interface: http://$(hostname -I | awk '{print $1}')/admin"
   [ -n "$NEW_PASSWORD" ] && echo "  Web password:  $NEW_PASSWORD   (shown only now; change it with: sudo pihole setpassword)"
-  echo "  Commands:      sudo pihole-stack check | update | roothints | build-unbound | uninstall"
+  echo "  Commands:      sudo pihole-stack check | update | self-update | roothints | build-unbound | uninstall"
   echo "  Next:          give this machine a fixed address and hand it out as DNS server in your router's DHCP settings."
   [ "$REBOOT" -eq 1 ] && echo "  Reboot once to activate log2ram, then run: sudo pihole-stack check"
   return $rc
