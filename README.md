@@ -110,7 +110,7 @@ Each change and every Monday, [GitHub Actions](.github/workflows/test.yml) insta
 
 Not tested automatically:
 
-- A real Raspberry Pi. My own Pi 4 runs the setup this came from, not this installer.
+- A real Raspberry Pi. My own Pi 4 was moved to this installer by hand on 2027-01-01, from an existing Pi-hole, Unbound and Valkey.
 - The list sync and the macvlan network of the failover.
 - An existing Pi-hole with many own settings. Make a Teleporter export first (Settings > Teleporter).
 
